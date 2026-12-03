@@ -64,6 +64,9 @@ const PAGE_TREE = [
     label: 'Seeds of Innocence Surgical Centre',
     children: [
       { label: 'Surgical Centre (Main Landing Page)', value: '/seeds-of-innocens-surgical-center' },
+      { label: 'About Us', value: '/surgical-centre/about-us' },
+      { label: 'Treatments', value: '/surgical-centre/treatments' },
+      { label: 'Blogs', value: '/surgical-centre/blogs' },
       { label: 'Privacy Policy', value: '/surgical-centre/privacy-policy' },
       { label: 'Terms & Conditions', value: '/surgical-centre/terms-and-conditions' },
       { label: 'Thank You Page', value: '/surgical-centre/thank-you' },
