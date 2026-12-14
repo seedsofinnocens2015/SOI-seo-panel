@@ -31,13 +31,8 @@ import {
   getAuthToken,
   getStoredUser,
   fetchCurrentUserProfile,
-  requestLoginOtp,
-  requestPasswordResetOtp,
-  requestSignupOtp,
-  resetPasswordWithOtp,
+  loginUser,
   saveAuthSession,
-  verifyLoginOtp,
-  verifySignupOtp,
 } from '../lib/authApi';
 import { BLOG_PAGE_TREE } from '../lib/blogPageTree';
 import { IVF_COST_PAGE_TREE } from '../lib/ivfCostPageTree';
@@ -1251,14 +1246,11 @@ export default function HomePage() {
   );
   const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(getAuthToken()));
   const [currentUser, setCurrentUser] = useState(() => getStoredUser());
-  const [authMode, setAuthMode] = useState('login');
-  const [authStep, setAuthStep] = useState('credentials');
   const [showPassword, setShowPassword] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authInfo, setAuthInfo] = useState('');
-  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '', confirmPassword: '', otp: '', role: 'seo' });
-  const [otpTimer, setOtpTimer] = useState(0);
+  const [authForm, setAuthForm] = useState({ email: '', password: '', role: 'seo' });
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isPanelUsersOpen, setIsPanelUsersOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -1693,44 +1685,6 @@ export default function HomePage() {
     };
   }, [isUserMenuOpen]);
 
-  useEffect(() => {
-    if (authStep !== 'otp' || otpTimer <= 0) {
-      return undefined;
-    }
-
-    const intervalId = window.setInterval(() => {
-      setOtpTimer((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-
-    return () => window.clearInterval(intervalId);
-  }, [authStep, otpTimer]);
-
-  async function handleResendOtp() {
-    setAuthLoading(true);
-    setAuthError('');
-    setAuthInfo('');
-    try {
-      const payload = {
-        email: authForm.email.trim(),
-        password: authForm.password,
-        role: authForm.role,
-      };
-
-      const response = authMode === 'forgot'
-        ? await requestPasswordResetOtp({ email: authForm.email.trim() })
-        : authMode === 'signup'
-          ? await requestSignupOtp({ ...payload, name: authForm.name.trim() })
-          : await requestLoginOtp(payload);
-
-      setOtpTimer(Number(response?.expiresInSeconds) || 60);
-      setAuthInfo('OTP resent successfully. Please check your email.');
-    } catch (error) {
-      setAuthError(error.message || 'Failed to resend OTP');
-    } finally {
-      setAuthLoading(false);
-    }
-  }
-
   function completeAuthentication(authResponse) {
     saveAuthSession(authResponse);
     setCurrentUser(authResponse.user || null);
@@ -1738,9 +1692,7 @@ export default function HomePage() {
     setSelectedPage(DASHBOARD_PAGE);
     setSelectedSection(null);
     setActiveDashboardList('all');
-    setAuthForm({ name: '', email: '', password: '', confirmPassword: '', otp: '', role: 'seo' });
-    setOtpTimer(0);
-    setAuthStep('credentials');
+    setAuthForm({ email: '', password: '', role: 'seo' });
   }
 
   async function handleAuthSubmit(event) {
@@ -1750,66 +1702,12 @@ export default function HomePage() {
     setAuthInfo('');
 
     try {
-      if (authMode === 'forgot') {
-        if (authStep === 'credentials') {
-          const response = await requestPasswordResetOtp({ email: authForm.email.trim() });
-          setOtpTimer(Number(response?.expiresInSeconds) || 60);
-          setAuthStep('otp');
-          setAuthInfo('Password reset OTP sent to your email. OTP is valid for 1 minute.');
-        } else {
-          if (authForm.password !== authForm.confirmPassword) {
-            throw new Error('New password and confirm password do not match');
-          }
-          await resetPasswordWithOtp({
-            email: authForm.email.trim(),
-            otp: authForm.otp.trim(),
-            password: authForm.password,
-          });
-          setAuthMode('login');
-          setAuthStep('credentials');
-          setOtpTimer(0);
-          setShowPassword(false);
-          setAuthForm((prev) => ({ ...prev, password: '', confirmPassword: '', otp: '' }));
-          setAuthInfo('Password reset successfully. Please login with your new password.');
-        }
-        return;
-      }
-
-      if (authStep === 'credentials') {
-        const payload = {
-          email: authForm.email.trim(),
-          password: authForm.password,
-          role: authForm.role,
-        };
-
-        if (authMode === 'signup') {
-          const response = await requestSignupOtp({ ...payload, name: authForm.name.trim() });
-          if (response?.token) {
-            completeAuthentication(response);
-            return;
-          }
-          setOtpTimer(Number(response?.expiresInSeconds) || 60);
-        } else {
-          const response = await requestLoginOtp(payload);
-          if (response?.token) {
-            completeAuthentication(response);
-            return;
-          }
-          setOtpTimer(Number(response?.expiresInSeconds) || 60);
-          setAuthStep('otp');
-          setAuthInfo(response?.message || 'OTP sent to your registered email. OTP is valid for 1 minute.');
-        }
-      } else {
-        const verifyPayload = {
-          email: authForm.email.trim(),
-          otp: authForm.otp.trim(),
-        };
-
-        const authResponse =
-          authMode === 'signup' ? await verifySignupOtp(verifyPayload) : await verifyLoginOtp(verifyPayload);
-
-        completeAuthentication(authResponse);
-      }
+      const authResponse = await loginUser({
+        email: authForm.email.trim(),
+        password: authForm.password,
+        role: authForm.role,
+      });
+      completeAuthentication(authResponse);
     } catch (error) {
       setAuthError(error.message || 'Authentication failed');
     } finally {
@@ -1841,59 +1739,31 @@ export default function HomePage() {
           />
           <h1 className="mt-4 text-center text-2xl font-bold text-white drop-shadow-md sm:text-3xl">SOI Panel Access</h1>
           <p className="mt-2 text-center text-base font-medium text-white/90 drop-shadow-sm">
-            {authStep === 'credentials'
-              ? authMode === 'forgot'
-                ? 'Enter your registered email to reset your password.'
-                : `Please enter your Login ID / Email and password to continue.`
-              : authMode === 'forgot'
-                ? 'Enter the OTP and create your new password.'
-                : 'Enter OTP sent to your email to continue.'}
+            Please enter your Login ID / Email and password to continue.
           </p>
 
-          {authMode !== 'forgot' ? (
-            <div className="mt-5 flex justify-center">
-              <div className="inline-flex rounded-xl bg-black/35 px-6 py-2 backdrop-blur-sm">
-                <span className="text-sm font-bold uppercase tracking-wider text-white">Login to Panel</span>
-              </div>
+          <div className="mt-5 flex justify-center">
+            <div className="inline-flex rounded-xl bg-black/35 px-6 py-2 backdrop-blur-sm">
+              <span className="text-sm font-bold uppercase tracking-wider text-white">Login to Panel</span>
             </div>
-          ) : (
-            <div className="mt-5 flex justify-center">
-              <span className="rounded-full bg-black/35 px-4 py-2 text-xs font-bold uppercase tracking-wider text-white backdrop-blur-sm">Password Recovery</span>
-            </div>
-          )}
+          </div>
 
           <form className="mx-auto mt-6 w-full max-w-lg space-y-4" onSubmit={handleAuthSubmit}>
-            {authStep === 'credentials' && authMode !== 'forgot' ? (
-              <div>
-                <label htmlFor="role" className="mb-2 block text-sm font-semibold text-white drop-shadow-sm">
-                  Select your role
-                </label>
-                <select
-                  id="role"
-                  name="role"
-                  value={authForm.role}
-                  onChange={handleAuthFieldChange}
-                  className="w-full rounded-xl border-0 bg-white/95 px-4 py-3 text-base text-zinc-800 shadow-lg outline-none focus:ring-2 focus:ring-[#2EA6F7]"
-                >
-                  <option value="seo">SEO</option>
-                  <option value="hr">HR</option>
-                </select>
-              </div>
-            ) : authStep === 'otp' ? (
-              <div className="rounded-xl bg-black/35 px-4 py-3 text-center text-sm font-semibold text-white backdrop-blur-sm">
-                {authMode === 'forgot' ? 'Secure password reset verification' : `Signing in to the ${authForm.role.toUpperCase()} panel`}
-              </div>
-            ) : null}
-            {authStep === 'credentials' && authMode === 'signup' ? (
-              <input
-                type="text"
-                name="name"
-                value={authForm.name}
+            <div>
+              <label htmlFor="role" className="mb-2 block text-sm font-semibold text-white drop-shadow-sm">
+                Select your role
+              </label>
+              <select
+                id="role"
+                name="role"
+                value={authForm.role}
                 onChange={handleAuthFieldChange}
-                placeholder="Full name"
                 className="w-full rounded-xl border-0 bg-white/95 px-4 py-3 text-base text-zinc-800 shadow-lg outline-none focus:ring-2 focus:ring-[#2EA6F7]"
-              />
-            ) : null}
+              >
+                <option value="seo">SEO</option>
+                <option value="hr">HR</option>
+              </select>
+            </div>
             <input
               type="text"
               name="email"
@@ -1901,160 +1771,49 @@ export default function HomePage() {
               onChange={handleAuthFieldChange}
               placeholder="Login ID or Email"
               required
-              disabled={authStep === 'otp'}
-              className="w-full rounded-xl border-0 bg-white/95 px-4 py-3 text-base text-zinc-800 shadow-lg outline-none focus:ring-2 focus:ring-[#2EA6F7] disabled:cursor-not-allowed disabled:bg-white/80"
+              className="w-full rounded-xl border-0 bg-white/95 px-4 py-3 text-base text-zinc-800 shadow-lg outline-none focus:ring-2 focus:ring-[#2EA6F7]"
             />
-            {authStep === 'credentials' && authMode !== 'forgot' ? (
-              <div>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    name="password"
-                    value={authForm.password}
-                    onChange={handleAuthFieldChange}
-                    placeholder="Password"
-                    required
-                    minLength={6}
-                    maxLength={128}
-                    className="w-full rounded-xl border-0 bg-white/95 px-4 py-3 pr-12 text-base text-zinc-800 shadow-lg outline-none focus:ring-2 focus:ring-[#2EA6F7]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute inset-y-0 right-0 px-3 text-lg text-zinc-500 hover:text-zinc-700"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    title={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? '🙈' : '👀'}
-                  </button>
-                </div>
-                {authMode === 'signup' ? <p className="mt-2 text-center text-sm font-medium text-white/90 drop-shadow-sm">Password minimum 10 characters.</p> : null}
-              </div>
-            ) : authStep === 'otp' ? (
-              <div className="space-y-4">
-                <p className="mb-2 text-center text-sm font-semibold text-white drop-shadow-sm">
-                  OTP Timer: 00:{String(otpTimer).padStart(2, '0')}
-                </p>
-                <input
-                  type="text"
-                  name="otp"
-                  value={authForm.otp}
-                  onChange={handleAuthFieldChange}
-                  placeholder="Enter 4-digit OTP"
-                  maxLength={4}
-                  required
-                  inputMode="numeric"
-                  className="w-full rounded-xl border-0 bg-white/95 px-4 py-3 text-center text-base text-zinc-800 shadow-lg outline-none focus:ring-2 focus:ring-[#2EA6F7]"
-                />
-                {authMode === 'forgot' ? (
-                  <>
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        name="password"
-                        value={authForm.password}
-                        onChange={handleAuthFieldChange}
-                        placeholder="New password"
-                        required
-                        minLength={6}
-                        maxLength={128}
-                        autoComplete="new-password"
-                        className="w-full rounded-xl border-0 bg-white/95 px-4 py-3 pr-16 text-base text-zinc-800 shadow-lg outline-none focus:ring-2 focus:ring-[#2EA6F7]"
-                      />
-                      <button type="button" onClick={() => setShowPassword((prev) => !prev)} className="absolute inset-y-0 right-3 text-xs font-bold text-[#1679b9]" aria-label={showPassword ? 'Hide new passwords' : 'Show new passwords'}>{showPassword ? 'Hide' : 'Show'}</button>
-                    </div>
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      name="confirmPassword"
-                      value={authForm.confirmPassword}
-                      onChange={handleAuthFieldChange}
-                      placeholder="Confirm new password"
-                      required
-                      minLength={6}
-                      maxLength={128}
-                      autoComplete="new-password"
-                      className="w-full rounded-xl border-0 bg-white/95 px-4 py-3 text-base text-zinc-800 shadow-lg outline-none focus:ring-2 focus:ring-[#2EA6F7]"
-                    />
-                    <p className="text-center text-xs font-medium text-white/90 drop-shadow-sm">New password must contain at least 10 characters.</p>
-                  </>
-                ) : null}
-              </div>
-            ) : null}
-            {authMode === 'login' && authStep === 'credentials' ? (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode('forgot');
-                    setAuthStep('credentials');
-                    setShowPassword(false);
-                    setOtpTimer(0);
-                    setAuthError('');
-                    setAuthInfo('');
-                    setAuthForm((prev) => ({ ...prev, password: '', confirmPassword: '', otp: '' }));
-                  }}
-                  className="text-sm font-bold text-white drop-shadow-sm hover:underline"
-                >
-                  Forgot Password?
-                </button>
-              </div>
-            ) : null}
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                name="password"
+                value={authForm.password}
+                onChange={handleAuthFieldChange}
+                placeholder="Password"
+                required
+                minLength={6}
+                maxLength={128}
+                className="w-full rounded-xl border-0 bg-white/95 px-4 py-3 pr-12 text-base text-zinc-800 shadow-lg outline-none focus:ring-2 focus:ring-[#2EA6F7]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute inset-y-0 right-0 px-3 text-lg text-zinc-500 hover:text-zinc-700"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                title={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? '🙈' : '👀'}
+              </button>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthError('');
+                  setAuthInfo('Please contact your panel Administrator to reset your password.');
+                }}
+                className="text-sm font-bold text-white drop-shadow-sm hover:underline"
+              >
+                Forgot Password?
+              </button>
+            </div>
             <button
               type="submit"
               disabled={authLoading}
               className="w-full rounded-xl bg-[#cc2727] px-4 py-3 text-base font-semibold text-white transition hover:bg-[#a91f1f] disabled:opacity-60"
             >
-              {authLoading
-                ? 'Please wait...'
-                : authMode === 'forgot'
-                  ? authStep === 'credentials'
-                    ? 'Send Password Reset OTP'
-                    : 'Verify OTP & Reset Password'
-                  : authStep === 'credentials'
-                  ? 'Login to Panel'
-                  : 'Verify OTP and Login'}
+              {authLoading ? 'Please wait...' : 'Login to Panel'}
             </button>
-            {authMode === 'forgot' && authStep === 'credentials' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('login');
-                  setAuthStep('credentials');
-                  setShowPassword(false);
-                  setAuthError('');
-                  setAuthInfo('');
-                  setAuthForm((prev) => ({ ...prev, password: '', confirmPassword: '', otp: '' }));
-                }}
-                className="w-full rounded-xl bg-black/35 px-4 py-3 text-base font-semibold text-white backdrop-blur-sm transition hover:bg-black/50"
-              >
-                Back to Login
-              </button>
-            ) : null}
-            {authStep === 'otp' ? (
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={handleResendOtp}
-                  disabled={authLoading || otpTimer > 0}
-                  className="w-full rounded-xl bg-black/35 px-4 py-3 text-base font-semibold text-white backdrop-blur-sm transition hover:bg-black/50 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {otpTimer > 0 ? `Resend OTP in 00:${String(otpTimer).padStart(2, '0')}` : 'Resend OTP'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthStep('credentials');
-                    setOtpTimer(0);
-                    setAuthError('');
-                    setAuthInfo('');
-                    setAuthForm((prev) => ({ ...prev, otp: '' }));
-                  }}
-                  className="w-full rounded-xl bg-black/35 px-4 py-3 text-base font-semibold text-white backdrop-blur-sm transition hover:bg-black/50"
-                >
-                  Back
-                </button>
-              </div>
-            ) : null}
           </form>
 
           {authInfo ? <p className="mt-4 rounded-xl bg-emerald-950/60 px-4 py-3 text-center text-sm font-semibold text-emerald-100 backdrop-blur-sm">{authInfo}</p> : null}
